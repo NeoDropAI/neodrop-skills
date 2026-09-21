@@ -14,6 +14,11 @@
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
 import { ApiError, trpcMutation, trpcQuery } from "../lib/api.mjs";
+import {
+  buildIdentityConfirmInput,
+  describeIdentityCard,
+  findChannelIdentityCard,
+} from "../lib/channel-identity.mjs";
 import { resolveChatSession, sendAndAwaitReply, slimMessage } from "../lib/chat.mjs";
 import {
   clearCredentials,
@@ -87,6 +92,16 @@ function toLimit(value) {
   if (value === undefined) return undefined;
   const n = Number(value);
   if (!Number.isFinite(n)) throw new UsageError(`--limit must be a number, got "${value}"`);
+  return n;
+}
+
+// A flag measured in seconds: absent → default, present → must be a positive number.
+function readSecondsFlag(value, fallback, flagName) {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new UsageError(`${flagName} must be a positive number of seconds, got "${value}"`);
+  }
   return n;
 }
 
@@ -306,79 +321,205 @@ async function cmdChannelsGet(argv) {
   note(`🔗 ${channelUrl(creds.webOrigin, id)}`);
 }
 
-// Creating a channel = launching a creation Agent task (agentTask.create), the same pipeline as the web
-// create wizard. A bare channel.create only leaves an empty shell stuck forever in DRAFT with no runnable
-// config (issue #7), so the sugar command no longer exposes it; if you truly need a shell, use
-// `api channel.create --mutation`.
+// Creating a channel is a conversation, not a single call.
+//
+// The channel's configuration is no longer something a caller hands over up
+// front; it is settled by talking to the assistant, which produces a first
+// issue for the user to look at. Only once they approve it does the naming /
+// cadence card appear, and confirming that card is what builds the channel.
+// The backend's old "submit a creation task" entry point is closed, so these
+// commands walk the conversation instead: `create` opens it, `confirm` settles
+// it, `create-status` watches the channel get built.
 const CREATE_CARRIERS = ["Article", "ImagePost", "Podcast", "Music", "Video"];
+
+// The brief the user gives on the command line, written out as the opening
+// message of the conversation. Plain sentences, not a form: the assistant reads
+// this the way it reads anything a user types.
+function buildCreationBrief(values) {
+  const lines = [];
+  if (values.prompt) lines.push(values.prompt.trim());
+  if (values.name) lines.push(`I'd like to call it "${values.name.trim()}".`);
+  if (values.description) lines.push(`In one line, it's about: ${values.description.trim()}`);
+  if (values.carrier) lines.push(`Produce it as ${values.carrier}.`);
+  return lines.join("\n");
+}
 
 async function cmdChannelsCreate(argv) {
   const { values } = parse(argv, {
     name: { type: "string" },
     prompt: { type: "string" },
     description: { type: "string" },
-    locale: { type: "string" },
+    locale: { type: "string", default: "en" },
     carrier: { type: "string" },
+    timeout: { type: "string" },
+    "poll-interval": { type: "string" },
     wait: { type: "boolean" },
     json: { type: "string" },
     stdin: { type: "boolean" },
   });
-  if (values.json && values.stdin) {
-    throw new UsageError("--json and --stdin are mutually exclusive, pass only one");
+  if (values.json || values.stdin) {
+    throw new UsageError(
+      "--json / --stdin passed a raw creation-task payload straight to the backend; that entry point is closed. Describe the channel with --prompt instead, then settle it with: neodrop channels confirm --session <id>",
+    );
+  }
+  if (values.wait) {
+    throw new UsageError(
+      "--wait has nothing to wait for here: this command opens the conversation, it does not create the channel. Reply with `neodrop chat` until the naming card appears, then: neodrop channels confirm --session <id> --wait",
+    );
   }
   if (values.carrier && !CREATE_CARRIERS.includes(values.carrier)) {
     throw new UsageError(`--carrier must be one of ${CREATE_CARRIERS.join(" | ")}`);
   }
-  const ctx = authedCtx();
-  // --json / --stdin passes the raw agentTask.create input through (advanced use; field contract in references/commands.md)
-  let input = await loadInput(values);
-  if (input === undefined) {
-    if (!values.name) {
-      throw new UsageError(
-        'Usage: neodrop channels create --name <channel name> [--prompt "<creation brief>"] [--description <one-line summary>] [--locale en] [--carrier Article|ImagePost|Podcast|Music|Video] [--wait]\n' +
-          "Creation is asynchronous (an Agent generates the channel config, usually a few minutes): by default it returns the task immediately — poll with channels create-status <taskId>; --wait blocks until creation finishes.",
-      );
-    }
-    input = { channelName: values.name };
-    if (values.description) input.channelDescription = values.description;
-    if (values.prompt) input.description = values.prompt;
-    if (values.locale) input.locale = values.locale;
-    if (values.carrier) input.contentCarrier = values.carrier;
+  const brief = buildCreationBrief(values);
+  if (!brief) {
+    throw new UsageError(
+      'Usage: neodrop channels create --prompt "<what the channel should cover, for whom, in what style, how often>" [--name <preferred name>] [--description <one-line summary>] [--carrier Article|ImagePost|Podcast|Music|Video] [--locale en]\n' +
+        "Creating a channel is a conversation: this opens it and returns the assistant's reply. Keep answering with `neodrop chat \"…\" --session <id>`; once the assistant asks what to call the channel and how often it should update, run `neodrop channels confirm --session <id>`.",
+    );
   }
-  const task = await trpcMutation(ctx, "agentTask.create", input);
-  note(`✅ Creation task started: task=${task.id} channel=${task.channelId ?? "<pending>"}`);
-  if (task.channelId) note(`🔗 ${channelUrl(ctx.creds.webOrigin, task.channelId)}`);
+  const timeoutMs = readSecondsFlag(values.timeout, 600, "--timeout") * 1000;
+  const pollIntervalMs = readSecondsFlag(values["poll-interval"], 2, "--poll-interval") * 1000;
 
-  if (!values.wait) {
-    note("   The channel config is generated asynchronously by an Agent (usually a few minutes). Poll: neodrop channels create-status " + task.id);
-    emit(task);
+  const { apiOrigin, token } = authedCtx();
+  const sessionId = await resolveChatSession({ apiOrigin, token });
+  note(`💬 Creation conversation started: session=${sessionId}`);
+  const result = await sendAndAwaitReply({
+    apiOrigin,
+    token,
+    sessionId,
+    text: brief,
+    locale: values.locale,
+    timeoutMs,
+    pollIntervalMs,
+  });
+  note(`   Keep talking:  neodrop chat "<your answer>" --session ${sessionId}`);
+  note(`   Then settle:   neodrop channels confirm --session ${sessionId} --wait`);
+  emit({ ...result, nextStep: "chat until the naming card appears, then `channels confirm`" });
+}
+
+// Settle the creation conversation: read the naming / cadence card the
+// assistant put up, submit it, and (with --wait) stay until the channel exists.
+//
+// Confirming is deliberately a separate command rather than something `chat`
+// does on its own: it is the one irreversible step in the flow — it spends
+// credits and produces a real channel — so it takes an explicit act, the same
+// way the web card takes an explicit click.
+async function cmdChannelsConfirm(argv) {
+  const { values } = parse(argv, {
+    session: { type: "string" },
+    name: { type: "string" },
+    cadence: { type: "string" },
+    wait: { type: "boolean" },
+    timeout: { type: "string" },
+    "poll-interval": { type: "string" },
+    "dry-run": { type: "boolean" },
+  });
+  if (!values.session) {
+    throw new UsageError(
+      'Usage: neodrop channels confirm --session <sessionId> [--name "<channel name>"] [--cadence "<how often>"] [--wait] [--dry-run]\n' +
+        "Reads the naming / cadence card from that conversation and creates the channel from the issue you approved. --dry-run prints the card without creating anything.",
+    );
+  }
+  const timeoutSec = readSecondsFlag(values.timeout, 20 * 60, "--timeout");
+  const pollIntervalMs = readSecondsFlag(values["poll-interval"], 10, "--poll-interval") * 1000;
+
+  const ctx = authedCtx();
+  const { apiOrigin, token } = ctx;
+  const messages = await trpcQuery({ apiOrigin, token }, "session.getMessages", {
+    sessionId: values.session,
+  });
+  const card = findChannelIdentityCard(messages);
+  if (!card) {
+    throw new ApiError(
+      `No naming card in session ${values.session} yet. It appears once the assistant has produced a first issue and you've approved it — keep replying with: neodrop chat "…" --session ${values.session}`,
+      "PRECONDITION_FAILED",
+    );
+  }
+  const described = describeIdentityCard(card);
+  const input = buildIdentityConfirmInput({
+    identity: card.identity,
+    cardId: card.cardId,
+    sessionId: values.session,
+    name: values.name,
+    cadence: values.cadence,
+  });
+  // What the user would be agreeing to, card plus overrides — the thing to show
+  // them before spending their credits.
+  const settling = {
+    channelName: input.channelName,
+    cadence: input.config[0].value,
+    schedule: input.schedule ?? null,
+    locale: input.locale ?? null,
+    firstIssueGrainId: input.firstIssueGrainId ?? null,
+  };
+  if (values["dry-run"]) {
+    note("ℹ Dry run — nothing was created.");
+    emit({ card: described, wouldSettle: settling });
     return;
   }
 
-  // --wait: poll to a terminal state (COMPLETED / FAILED), or stop at PAUSED (credits exhausted, awaiting top-up).
-  const deadline = Date.now() + 20 * 60 * 1000;
-  let current = task;
-  while (Date.now() < deadline) {
-    if (current.status === "COMPLETED" || current.status === "FAILED") break;
-    if (current.status === "PAUSED") {
-      note("⚠ Task paused (usually insufficient credits). It resumes automatically after a top-up; check later with channels create-status.");
-      break;
-    }
-    await sleep(15 * 1000);
-    current = await trpcQuery(ctx, "agentTask.getById", { id: task.id });
-    note(`… status=${current.status}`);
+  note(`→ Confirming "${settling.channelName}" (${settling.cadence}) …`);
+  const { channelIntentId } = await trpcMutation(ctx, "agentTask.creationIntent.confirm", input);
+  note(`✅ Confirmed. The channel is being built: intent=${channelIntentId}`);
+
+  if (!values.wait) {
+    note(`   Check on it:   neodrop channels create-status ${channelIntentId}`);
+    emit({ channelIntentId, card: described, settled: settling, channel: null });
+    return;
   }
-  if (current.status === "FAILED") process.exitCode = 1;
-  emit(current);
+  const state = await waitForChannelCreated({
+    ctx,
+    channelIntentId,
+    deadline: Date.now() + timeoutSec * 1000,
+    pollIntervalMs,
+  });
+  emit({ channelIntentId, card: described, settled: settling, channel: state.channel });
 }
 
-// Query a creation task's status (agentTask.getById). status: PENDING/RUNNING → in progress;
-// COMPLETED → done; FAILED → failed; PAUSED → paused (insufficient credits, resumes after top-up).
+// Poll until the channel exists. `channel` stays null until the very last step
+// of creation has been written, so it is the one honest "it's done" signal —
+// the channel row itself goes live earlier, mid-way through.
+async function waitForChannelCreated({ ctx, channelIntentId, deadline, pollIntervalMs }) {
+  for (;;) {
+    const state = await trpcQuery(ctx, "agentTask.creationIntent.state", { channelIntentId });
+    if (state?.channel) {
+      note(`🎉 Channel created: ${state.channel.name} (${state.channel.id})`);
+      note(`🔗 ${channelUrl(ctx.creds.webOrigin, state.channel.id)}`);
+      return state;
+    }
+    if (state?.task?.pausedReason === "credits_exhausted") {
+      throw new ApiError(
+        "Creation is paused: this account is out of credits. It resumes on its own after a top-up; check with: neodrop channels create-status " + channelIntentId,
+        "PAUSED",
+      );
+    }
+    if (Date.now() > deadline) {
+      throw new ApiError(
+        `Timed out waiting for the channel. It is still being built server-side — check with: neodrop channels create-status ${channelIntentId}`,
+        "TIMEOUT",
+      );
+    }
+    note("… still building");
+    await sleep(pollIntervalMs);
+  }
+}
+
+// How far along a confirmed creation is. `channel` non-null means done.
 async function cmdChannelsCreateStatus(argv) {
   const { positionals } = parse(argv, {});
-  const id = requirePositional(positionals, 0, "Usage: neodrop channels create-status <taskId>");
-  const { apiOrigin, token } = authedCtx();
-  emit(await trpcQuery({ apiOrigin, token }, "agentTask.getById", { id }));
+  const channelIntentId = requirePositional(
+    positionals,
+    0,
+    "Usage: neodrop channels create-status <channelIntentId>\n" +
+      "The id is printed by `channels confirm` (field `channelIntentId`).",
+  );
+  const ctx = authedCtx();
+  const state = await trpcQuery(ctx, "agentTask.creationIntent.state", { channelIntentId });
+  if (!state) {
+    throw new ApiError(`No creation found for ${channelIntentId}`, "NOT_FOUND");
+  }
+  if (state.channel) note(`🔗 ${channelUrl(ctx.creds.webOrigin, state.channel.id)}`);
+  emit(state);
 }
 
 // Manually trigger a channel to produce one run of content (channel.triggerRun). The channel must have
@@ -533,14 +674,8 @@ async function cmdChatSend(argv) {
   if (values.session && values.channel) {
     throw new UsageError("--session and --channel are mutually exclusive: --session continues an existing session, --channel gets that channel's assistant session");
   }
-  const timeoutSec = values.timeout === undefined ? 600 : Number(values.timeout);
-  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
-    throw new UsageError(`--timeout must be a positive number of seconds, got "${values.timeout}"`);
-  }
-  const pollSec = values["poll-interval"] === undefined ? 2 : Number(values["poll-interval"]);
-  if (!Number.isFinite(pollSec) || pollSec <= 0) {
-    throw new UsageError(`--poll-interval must be a positive number of seconds, got "${values["poll-interval"]}"`);
-  }
+  const timeoutSec = readSecondsFlag(values.timeout, 600, "--timeout");
+  const pollSec = readSecondsFlag(values["poll-interval"], 2, "--poll-interval");
 
   const { apiOrigin, token } = authedCtx();
   let sessionId = values.session;
@@ -644,10 +779,13 @@ Meta:
 Channels:
   channels list [--mine] [--limit N] [--cursor C] [--locale L]
   channels get <channelId>
-  channels create --name <X> [--prompt "<brief>"] [--description <Y>] [--locale L]
-                  [--carrier Article|ImagePost|Podcast|Music|Video] [--wait]
-                                                       Launch the creation Agent (async, a few minutes)
-  channels create-status <taskId>                      Check a creation task's progress / result
+  channels create --prompt "<brief>" [--name <X>] [--description <Y>] [--locale L]
+                  [--carrier Article|ImagePost|Podcast|Music|Video]
+                                                       Open the creation conversation (creating a channel is a
+                                                       conversation: keep replying with 'chat --session <id>')
+  channels confirm --session <id> [--name <X>] [--cadence "<how often>"] [--wait] [--dry-run]
+                                                       Confirm the naming card and create the channel
+  channels create-status <channelIntentId>             Check how far along a confirmed creation is
   channels run <channelId>                             Manually trigger one run of content
   channels subscribe <channelId>
   channels unsubscribe <channelId>
@@ -689,6 +827,7 @@ const CHANNELS_SUB = {
   list: cmdChannelsList,
   get: cmdChannelsGet,
   create: cmdChannelsCreate,
+  confirm: cmdChannelsConfirm,
   "create-status": cmdChannelsCreateStatus,
   run: cmdChannelsRun,
   subscribe: cmdChannelsSubscribe,

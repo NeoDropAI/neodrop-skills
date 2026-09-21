@@ -25,7 +25,7 @@ Every action runs **as you** (authenticated with a Personal Access Token) — ex
 | You say… | Your agent does |
 |---|---|
 | *"What channels am I subscribed to?"* | Calls the CLI and answers from real data |
-| *"Build me a channel tracking the AI industry"* | Assembles the input and runs `channels create` |
+| *"Build me a channel tracking the AI industry"* | Opens the creation conversation with `channels create`, answers along with you, and confirms it once you like the first issue |
 | *"Any channels about quant trading on Neodrop?"* | Combines `channels search` + `channels by-category` |
 | *"Subscribe to this channel / unsubscribe from X"* | Calls `channels subscribe` / `unsubscribe` directly |
 | *"Here's a Neodrop link — what's in it?"* | Maps the URL to the right `get` command |

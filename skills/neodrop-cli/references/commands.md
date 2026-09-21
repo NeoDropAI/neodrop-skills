@@ -27,25 +27,44 @@
 | `neodrop channels by-category <category> --sort latest --limit 20` | Channels in a category. |
 | `neodrop channels search "<query>" --locale en --limit 10` | Full-text search over the public pool. |
 
-**Create (async — runs the creation agent)**
+**Create (a conversation, ending in one confirmation)**
 
-`channels create` starts the **same creation-agent pipeline as the web wizard**: it immediately creates the channel in `DRAFT`, then an agent researches the topic, generates the runnable configuration (requirement / sources / schedule) and activates the channel. This usually takes **a few minutes** and consumes credits.
+Creating a channel is a conversation, not a single call. You describe what you want; the assistant asks what it needs to know, produces a **first issue** for the user to actually look at, and only once they're happy with it does it ask what the channel should be called and how often it should update. Confirming that last card is what creates the channel — it is built from the issue the user approved, so nothing is created on spec.
+
+Three commands walk that arc:
 
 | Command | What it does |
 |---|---|
-| `neodrop channels create --name "<name>" --prompt "<brief>" --locale en` | Start creation; returns the `agentTask` right away (`task.id` + `task.channelId`). |
-| `neodrop channels create --name "<name>" --prompt "<brief>" --wait` | Block until the task reaches a terminal status (polls every 15s, 20min cap). |
-| `neodrop channels create-status <taskId>` | Poll an in-flight creation task. |
+| `neodrop channels create --prompt "<brief>"` | Opens the conversation and returns the assistant's first reply, along with the `sessionId` to continue in. |
+| `neodrop chat "<your answer>" --session <sessionId>` | Keep answering. Repeat until the assistant asks for a name and an update cadence. |
+| `neodrop channels confirm --session <sessionId> --wait` | Confirm that card. Creates the channel and blocks until it exists. |
+| `neodrop channels create-status <channelIntentId>` | Where a confirmed creation has got to, if you didn't `--wait`. |
+
+**`channels create` flags**
 
 | Flag | Purpose |
 |---|---|
-| `--name` (required) | Channel name shown to users. |
-| `--prompt` | Free-form creation instructions for the agent — topic, audience, style, cadence. Strongly recommended; without it the agent only has the name to go on. |
-| `--description` | One-line channel intro (shown on the channel page; not the agent instructions). |
-| `--carrier Article\|ImagePost\|Podcast\|Music\|Video` | Content modality; omit to let the platform default (Article). |
-| `--json '{...}' \| --stdin` | Advanced — raw `agentTask.create` input (`channelName` / `channelDescription` / `description` (= prompt) / `locale` / `contentCarrier`). |
+| `--prompt` | What the channel should cover, for whom, in what style, how often. This is the opening message — write it as a sentence, not as keywords. |
+| `--name` | A name you already have in mind. It's a preference, not a decision: the name is settled at `confirm`. |
+| `--description` | One-line summary of the channel's purpose. |
+| `--carrier Article\|ImagePost\|Podcast\|Music\|Video` | Ask for a specific content modality. |
+| `--locale <code>` (default `en`) | Language of the assistant's error messages. |
+| `--timeout <seconds>` (default `600`) | Max wait for this one reply. |
 
-- Task `status`: `PENDING` / `RUNNING` → in progress; `COMPLETED` → done; `FAILED` → failed (exit 1 with `--wait`); `PAUSED` → out of credits, auto-resumes after topping up.
+**`channels confirm` flags**
+
+| Flag | Purpose |
+|---|---|
+| `--session <id>` (required) | The conversation to settle. |
+| `--name "<channel name>"` | Override the name the assistant suggested. Omit to accept the suggestion. |
+| `--cadence "<how often>"` | Override the update cadence. Pass one of the options on the card to get its exact schedule; anything else is taken as a cadence in your own words, and the platform works out the schedule while building the channel. |
+| `--dry-run` | Print the card — suggested name, cadence options — and create nothing. Use it to show the user what they're about to confirm. |
+| `--wait` | Block until the channel exists (default off). |
+| `--timeout <seconds>` (default `1200`) | How long `--wait` waits before handing back the `channelIntentId`. |
+
+- **`confirm` spends credits and creates a real channel.** It is the one irreversible step; treat it the way the web UI treats the button, and don't run it on the user's behalf without them having seen the issue.
+- `confirm` prints `channelIntentId`. `create-status <channelIntentId>` returns `channel: null` while the channel is still being built and the channel itself once it's ready.
+- If `confirm` says there's no naming card yet, the conversation hasn't got there — keep replying with `chat --session <id>`.
 - New channels default to **PUBLIC** visibility; flip it later on the web manage page.
 - A bare `channel.create` (shell only, stays `DRAFT` forever, no runnable config) is intentionally **not** a sugar command; if you really need it: `api channel.create --json '{"name":"X"}' --mutation`.
 

@@ -25,7 +25,7 @@
 | 你说…… | AI 就会 |
 |---|---|
 | *「我订阅了哪些频道？」* | 直接调 CLI 拿真实数据回答你 |
-| *「帮我建一个追踪 AI 行业的频道」* | 拼好 input 并 `channels create` |
+| *「帮我建一个追踪 AI 行业的频道」* | 用 `channels create` 开一段建频道对话，陪你答完，等你认可第一期成品后确认建出来 |
 | *「Neodrop 上有没有讲量化交易的频道？」* | 综合 `channels search` + `channels by-category` |
 | *「订阅这个频道 / 取消订阅 X」* | 直接调 `channels subscribe` / `unsubscribe` |
 | *「这是一条 Neodrop 链接，里面是啥？」* | 把 URL 映射到对应的 `get` 命令 |

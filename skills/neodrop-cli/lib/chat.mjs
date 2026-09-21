@@ -213,6 +213,12 @@ export async function sendAndAwaitReply({
   };
 }
 
+// Which assistant a new session belongs to. The CLI's own sessions are always
+// the global assistant, which the backend calls `creation`. Say so explicitly:
+// a session created without it used to land with no category at all, which kept
+// it out of the user's own conversation history.
+const GLOBAL_ASSISTANT_CATEGORY = "creation";
+
 /** Create a new session (global assistant), or get the channel's assistant session per --channel. */
 export async function resolveChatSession({ apiOrigin, token, channelId }) {
   if (channelId) {
@@ -223,6 +229,8 @@ export async function resolveChatSession({ apiOrigin, token, channelId }) {
     );
     return session.id;
   }
-  const session = await trpcMutation({ apiOrigin, token }, "session.create", {});
+  const session = await trpcMutation({ apiOrigin, token }, "session.create", {
+    category: GLOBAL_ASSISTANT_CATEGORY,
+  });
   return session.id;
 }

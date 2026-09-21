@@ -1,8 +1,8 @@
 ---
 name: neodrop-cli
-version: 2.0.1
+version: 3.0.0
 tested_with:
-  neodrop_api: "2026-07"
+  neodrop_api: "2026-09"
   node: ">=18"
 description: Operate the Neodrop platform (neodrop.ai) as the current user — create channels, subscribe / unsubscribe, search public channels and content, browse categories, list your own channels, read post details, and chat with Neodrop's AI assistants (global or per-channel, sending a message and receiving the full reply). Trigger this skill whenever the user mentions Neodrop or neodrop.ai, "my channels" / "what am I subscribed to", "post" / "posts" (Neodrop's content units — also called "grain" / "grains", the legacy name), "create a channel" / "subscribe to this channel" / "search channels", "ask Neodrop's assistant" / "chat with my channel", public content / public feed / subscribed feed — or the same intent in any language. Always call `npx neodrop-cli <command>`; do NOT use fetch / curl / hand-rolled HTTP — this skill already handles auth, JSON serialization, error codes and locale defaults.
 ---
@@ -59,7 +59,8 @@ Full flow + security model + reusing credentials across machines: [`references/a
 | Scenario | Command | Details |
 |---|---|---|
 | Current user / token | `me` / `whoami` / `tokens list` | [`references/commands.md#identity`](references/commands.md#identity) |
-| View / search / create / subscribe channels | `channels list/get/search/create/create-status/run/subscribe/unsubscribe`, `channels categories`, `channels by-category` | [`references/commands.md#channels`](references/commands.md#channels) |
+| View / search / subscribe channels | `channels list/get/search/run/subscribe/unsubscribe`, `channels categories`, `channels by-category` | [`references/commands.md#channels`](references/commands.md#channels) |
+| Create a channel (a conversation, then one confirmation) | `channels create` → `chat --session <id>` → `channels confirm --session <id>` | [`references/commands.md#channels`](references/commands.md#channels) |
 | View / search post content | `posts list/get/search`, `feed` | [`references/commands.md#posts`](references/commands.md#posts) |
 | Chat with the AI assistant (send a message, wait for the full reply) | `chat "<message>" [--session <id> \| --channel <id>]`, `chat history`, `chat sessions` | [`references/commands.md#chat`](references/commands.md#chat) |
 | A procedure with no sugar command | `api <procedure> [--json '…' \| --stdin] [--mutation]` | [`references/commands.md#api`](references/commands.md#api) |
@@ -68,7 +69,8 @@ Full flow + security model + reusing credentials across machines: [`references/a
 
 ## Hard rules for the AI
 
-- **Channel creation is async and costs credits**: `channels create` starts the creation agent (same pipeline as the web wizard) and usually takes a few minutes. Tell the user creation has started, then poll `channels create-status <taskId>` (or use `--wait`). Don't report "channel created" until the task status is `COMPLETED`.
+- **Creating a channel is a conversation, and `confirm` is the irreversible step.** `channels create` only opens it. The assistant asks what it needs, produces a first issue, and then asks what to call the channel and how often it should update. `channels confirm --session <id>` settles that card — it spends credits and creates a real channel. **Show the user the first issue and the card (`confirm --dry-run`) before confirming**; that card is their decision, not yours. Don't report "channel created" until `confirm` returns a `channel`.
+- **Answer the assistant's questions with `chat --session <id>`, not by starting over.** A new `channels create` opens an unrelated conversation and loses the issue already produced in the old one.
 - **De-dupe before creating a channel**: run `channels list --mine` to check you don't already own one on the topic, then `channels search` against the public pool for a same-name channel — avoid duplicates.
 - **`channels get <id>` before subscribing** to check locale / private / topic — don't subscribe blindly.
 - **Never hand-craft links from memory** — `posts get` / `channels get` / `me` already print `🔗 <canonical-url>` to stderr; use that line.
