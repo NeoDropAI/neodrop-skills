@@ -1,0 +1,42 @@
+{
+  "name": "neodrop-cli",
+  "version": "2.2.0",
+  "description": "Neodrop (neodrop.ai / tipo.space) CLI — let your AI agent (Claude Code / Cursor / Codex) manage channels, PublishPort and native auto-publishing, connectors, posts export, and chat with OAuth 2.1 + multi-profile support. stdout is always valid JSON.",
+  "type": "module",
+  "bin": {
+    "neodrop": "bin/neodrop.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node ../../.github/check.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "SKILL.md",
+    "references/"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "neodrop",
+    "tipo",
+    "cli",
+    "ai-agent",
+    "claude-code",
+    "skill",
+    "oauth",
+    "trpc"
+  ],
+  "homepage": "https://github.com/NeoDropAI/neodrop-skills/tree/main/skills/neodrop-cli",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NeoDropAI/neodrop-skills.git",
+    "directory": "skills/neodrop-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/NeoDropAI/neodrop-skills/issues"
+  },
+  "license": "MIT"
+}

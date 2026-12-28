@@ -1,0 +1,20 @@
+name: CLI checks
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'NeoDropAI/neodrop-skills'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 22]
+    defaults:
+      run:
+        working-directory: skills/neodrop-cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test && npm run check
