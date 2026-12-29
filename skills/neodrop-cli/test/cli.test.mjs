@@ -412,3 +412,113 @@ test('publishport publish --wait and multi-profile switching work end-to-end', a
   assert.equal(rmRes.removed, 'tipo');
   assert.equal(rmRes.activeProfile, 'default');
 });
+
+test('global --profile coexists with publishport publish and rules save --profile / --clear-profile', async (t) => {
+  const seen = [];
+  const { run, env, path } = await fixture(t, (route, input, req) => {
+    seen.push({ route, input, auth: req.headers.authorization });
+    if (route === '/trpc/publishport.publishGrain') {
+      return { logId: 'plog_prof_1' };
+    }
+    if (route === '/trpc/publishport.rules.list') {
+      return [
+        {
+          id: 'rule_1',
+          platformId: 'xiaohongshu',
+          name: 'Visual',
+          config: {
+            linkedChannelIds: ['ch_1'],
+            includeCover: true,
+            includeSourceLink: false,
+            publishMode: 'immediate',
+            profile: 'b3',
+          },
+        },
+      ];
+    }
+    if (route === '/trpc/publishport.rules.save') {
+      return { id: input.id ?? 'rule_saved', ...input };
+    }
+    throw new Error(`Unexpected route ${route}`);
+  });
+
+  delete env.NEODROP_TOKEN;
+  const apiOrigin = env.NEODROP_API;
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(
+    path,
+    JSON.stringify({
+      version: 2,
+      activeProfile: 'default',
+      profiles: {
+        default: {
+          authType: 'pat',
+          webOrigin: 'https://neodrop.ai',
+          apiOrigin,
+          cdnOrigin: 'https://storage.neodrop.ai',
+          token: 'tok_default',
+          tokenId: 'tid_default',
+          expiresAt: '',
+        },
+        tipo: {
+          authType: 'pat',
+          webOrigin: 'https://tipo.space',
+          apiOrigin,
+          cdnOrigin: 'https://cdn.tipo.space',
+          token: 'tok_tipo',
+          tokenId: 'tid_tipo',
+          expiresAt: '',
+        },
+      },
+    }),
+  );
+
+  // Global --profile tipo + publishport publish --profile b3
+  const direct = JSON.parse(
+    (
+      await run(
+        '--profile',
+        'tipo',
+        'publishport',
+        'publish',
+        'post_1',
+        '--platform',
+        'xiaohongshu',
+        '--profile',
+        'b3',
+      )
+    ).stdout,
+  );
+  assert.equal(direct.logId, 'plog_prof_1');
+  assert.equal(seen.at(-1).auth, 'Bearer tok_tipo');
+  assert.equal(seen.at(-1).input.profile, 'b3');
+
+  // Edit rule preserving existing profile, then clearing via --clear-profile and --profile ""
+  await run(
+    '--profile',
+    'tipo',
+    'publishport',
+    'rules',
+    'save',
+    '--id',
+    'rule_1',
+    '--name',
+    'Updated',
+  );
+  assert.equal(seen.at(-1).auth, 'Bearer tok_tipo');
+  assert.equal(seen.at(-1).input.config.profile, 'b3');
+
+  await run(
+    'publishport',
+    'rules',
+    'save',
+    '--id',
+    'rule_1',
+    '--clear-profile',
+  );
+  assert.equal(seen.at(-1).auth, 'Bearer tok_default');
+  assert.equal('profile' in seen.at(-1).input.config, false);
+
+  await run('publishport', 'rules', 'save', '--id', 'rule_1', '--profile', '');
+  assert.equal('profile' in seen.at(-1).input.config, false);
+});

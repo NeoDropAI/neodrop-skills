@@ -77,7 +77,7 @@ describe('CLI English help & usage validation', () => {
         args: ['publishport', '--help'],
         patterns: [
           /status \[--refresh\]/,
-          /publish <postId>/,
+          /publish <postId>.*--profile <browserProfile>/,
           /rules <list\|save/,
           /logs <list\|get>/,
         ],
@@ -93,6 +93,8 @@ describe('CLI English help & usage validation', () => {
           /--start-from/,
           /--cadence/,
           /--schedule-time/,
+          /--profile <name>/,
+          /--clear-profile/,
         ],
       },
       {

@@ -1,6 +1,6 @@
 ---
 name: neodrop-cli
-version: 2.2.0
+version: 2.2.1
 tested_with:
   neodrop_api: "2026-12"
   node: ">=18"
@@ -108,22 +108,27 @@ Manage PublishPort single-post dispatch, channel auto-publish rules, and logs (`
 npx neodrop-cli publishport status --refresh --pretty
 npx neodrop-cli publishport platforms --publishable --pretty
 
-# Publish a single post directly to a connected platform and wait for completion
+# Publish a single post directly to a connected platform (optionally isolated to a PublishPort browser profile) and wait for completion
 npx neodrop-cli publishport publish <postId> \
   --platform twitter \
+  --profile b3 \
   --include-source-link \
   --instructions "Keep concise and add #AI" \
   --wait --pretty
 
-# Create, test, enable, and inspect rules
+# Create, update, test, enable, and inspect rules
 npx neodrop-cli publishport rules save \
   --platform twitter \
   --name "AI Daily -> X" \
   --channels <channelId> \
+  --profile b3 \
   --start-from next \
   --cadence daily \
   --mode scheduled \
   --schedule-time 09:00
+
+# Clear an existing rule's browser profile (back to default browser)
+npx neodrop-cli publishport rules save --id <ruleId> --clear-profile
 
 npx neodrop-cli publishport rules test <ruleId> --wait --pretty
 npx neodrop-cli publishport rules enable <ruleId>

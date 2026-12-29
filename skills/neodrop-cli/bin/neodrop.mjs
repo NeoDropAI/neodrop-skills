@@ -198,8 +198,8 @@ function requirePositional(positionals, index, hint) {
 
 /**
  * Extract global flags (`--pretty`, `--profile <name>`) while preserving
- * `channels run --profile standard|pro` backward compatibility when `--profile`
- * appears after `channels run`.
+ * subcommand-scoped `--profile` flags after `channels run`,
+ * `publishport publish`, and `publishport rules save`.
  */
 function extractGlobalFlags(rawArgs) {
   let pretty = false;
@@ -214,10 +214,14 @@ function extractGlobalFlags(rawArgs) {
       continue;
     }
 
-    const isChannelsRun =
-      positionals[0] === 'channels' && positionals[1] === 'run';
+    const isSubcommandProfile =
+      (positionals[0] === 'channels' && positionals[1] === 'run') ||
+      (positionals[0] === 'publishport' && positionals[1] === 'publish') ||
+      (positionals[0] === 'publishport' &&
+        positionals[1] === 'rules' &&
+        positionals[2] === 'save');
     if (
-      !isChannelsRun &&
+      !isSubcommandProfile &&
       (arg === '--profile' || arg.startsWith('--profile='))
     ) {
       let value;
@@ -286,7 +290,7 @@ Channels:
 PublishPort (aggregated auto-publishing & direct publish):
   publishport status [--refresh]                       Show PublishPort connection status (--refresh syncs live)
   publishport platforms [--locale L] [--publishable]   List PublishPort platform registry
-  publishport publish <postId> --platform <platformId> [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]
+  publishport publish <postId> --platform <platformId> [--profile <browserProfile>] [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]
                                                        Publish a single post directly via PublishPort
   publishport rules list                               List PublishPort auto-publish rules
   publishport rules save [options]                     Create or update a PublishPort auto-publish rule
@@ -409,7 +413,7 @@ const PUBLISHPORT_HELP = `Usage: neodrop publishport <subcommand> [args...]
 Subcommands:
   status [--refresh]                       Show PublishPort connection status (--refresh syncs live)
   platforms [--locale L] [--publishable]   List platforms from PublishPort registry
-  publish <postId> --platform <platformId> [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]
+  publish <postId> --platform <platformId> [--profile <browserProfile>] [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]
                                            Publish a single post directly via PublishPort
   rules <list|save|enable|disable|toggle|delete|test|run>
                                            Manage channel auto-publish rules (run "neodrop publishport rules --help")
@@ -446,6 +450,8 @@ Options:
   --include-source-link / --no-include-source-link
                                     Include Neodrop source link (default: false)
   --instructions <text>             Extra instructions for the publish agent
+  --profile <name>                  Optional PublishPort browser profile (e.g. b3; pass "" to clear)
+  --clear-profile                   Clear saved PublishPort browser profile (use default browser)
   --json '<object>' | --stdin       Pass raw publishport.rules.save payload directly`;
 
 const PUBLISHPORT_LOGS_HELP = `Usage: neodrop publishport logs <subcommand> [args...]
@@ -1241,12 +1247,13 @@ async function cmdPublishPortPlatforms(argv) {
 async function cmdPublishPortPublish(argv) {
   if (hasHelpFlag(argv)) {
     note(
-      'Usage: neodrop publishport publish <postId> --platform <platformId> [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]',
+      'Usage: neodrop publishport publish <postId> --platform <platformId> [--profile <browserProfile>] [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]',
     );
     return;
   }
   const { values, positionals } = parse(argv, {
     platform: { type: 'string' },
+    profile: { type: 'string' },
     'no-cover': { type: 'boolean' },
     'include-cover': { type: 'boolean' },
     'include-source-link': { type: 'boolean' },
@@ -1259,7 +1266,7 @@ async function cmdPublishPortPublish(argv) {
   const postId = requirePositional(
     positionals,
     0,
-    'Usage: neodrop publishport publish <postId> --platform <platformId> [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]',
+    'Usage: neodrop publishport publish <postId> --platform <platformId> [--profile <browserProfile>] [--no-cover] [--include-source-link] [--instructions "..."] [--wait] [--interval S] [--timeout S]',
   );
   if (values['no-cover'] && values['include-cover']) {
     throw new UsageError(
@@ -1290,6 +1297,7 @@ async function cmdPublishPortPublish(argv) {
     includeCover: !values['no-cover'],
     includeSourceLink: Boolean(values['include-source-link']),
     extraInstructions: values.instructions,
+    profile: values.profile,
     wait: Boolean(values.wait),
     intervalMs: Math.round(intervalSec * 1000),
     timeoutMs: Math.round(timeoutSec * 1000),
@@ -1347,12 +1355,19 @@ async function cmdPublishPortRulesSave(argv) {
     'include-source-link': { type: 'boolean' },
     'no-include-source-link': { type: 'boolean' },
     instructions: { type: 'string' },
+    profile: { type: 'string' },
+    'clear-profile': { type: 'boolean' },
     json: { type: 'string' },
     stdin: { type: 'boolean' },
   });
 
   if (values.json !== undefined && values.stdin) {
     throw new UsageError('--json and --stdin are mutually exclusive.');
+  }
+  if (values['clear-profile'] && values.profile !== undefined) {
+    throw new UsageError(
+      '--profile and --clear-profile are mutually exclusive.',
+    );
   }
   if (values['include-cover'] && values['no-include-cover']) {
     throw new UsageError(
@@ -1395,6 +1410,8 @@ async function cmdPublishPortRulesSave(argv) {
     includeCover,
     includeSourceLink,
     extraInstructions: values.instructions,
+    profile: values.profile,
+    clearProfile: Boolean(values['clear-profile']),
     rawInput,
     query: (proc, input) => trpcQuery(auth, proc, input),
     mutation: (proc, input) => trpcMutation(auth, proc, input),

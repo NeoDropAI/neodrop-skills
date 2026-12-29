@@ -119,8 +119,8 @@ Channels      channels list [--mine] / channels get <id> / channels create
               channels run <id> [--wait] / channels logs <id>
               channels update <id> / channels pause <id> / channels resume <id>
 PublishPort   publishport status [--refresh] / publishport platforms [--publishable]
-              publishport publish <postId> --platform <platformId> [--wait]
-              publishport rules list / publishport rules save / publishport rules enable <id>
+              publishport publish <postId> --platform <platformId> [--profile <name>] [--wait]
+              publishport rules list / publishport rules save [--profile <name> | --clear-profile] / publishport rules enable <id>
               publishport rules disable <id> / publishport rules toggle <id> / publishport rules delete <id>
               publishport rules test <id> [--wait] / publishport rules run <id>
               publishport logs list [--rule <id>] / publishport logs get <logId>

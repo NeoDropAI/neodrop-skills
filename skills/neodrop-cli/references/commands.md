@@ -93,6 +93,7 @@ neodrop publishport platforms --publishable        # only platforms currently su
 neodrop publishport publish <postId> --platform twitter
 neodrop publishport publish <postId> \
   --platform xiaohongshu \
+  --profile b3 \
   --no-cover \
   --include-source-link \
   --instructions "Use bullet points" \
@@ -108,6 +109,7 @@ neodrop publishport rules save \
   --platform twitter \
   --name "Tech Brief -> X" \
   --channels ch_1,ch_2 \
+  --profile b3 \
   --start-from next \
   --cadence daily \
   --mode scheduled \
@@ -117,6 +119,13 @@ neodrop publishport rules save \
   --instructions "Keep under 260 chars"
 
 neodrop publishport rules save --id <ruleId> --mode immediate
+neodrop publishport rules save --id <ruleId> --clear-profile
+neodrop publishport rules save --id <ruleId> --profile ""
+```
+
+Note: for `publishport publish` and `publishport rules save`, `--profile <browserProfile>` after the subcommand selects the PublishPort browser profile (fail-closed isolation; leave empty to use the default browser). To also select a non-default Neodrop account profile, place `--profile <accountProfile>` **before** `publishport` (e.g. `neodrop --profile tipo publishport publish <postId> --platform twitter --profile b3`).
+
+```bash
 neodrop publishport rules enable <ruleId>
 neodrop publishport rules disable <ruleId>
 neodrop publishport rules toggle <ruleId> --enabled

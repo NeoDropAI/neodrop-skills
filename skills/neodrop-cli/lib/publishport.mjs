@@ -4,6 +4,7 @@
 import { UsageError } from './errors.mjs';
 
 const SCHEDULE_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const PUBLISHPORT_PROFILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const START_FROM_VALUES = new Set(['earliest', 'next']);
 const CADENCE_VALUES = new Set(['each', 'daily']);
 const PUBLISH_MODES = new Set(['immediate', 'scheduled']);
@@ -42,6 +43,20 @@ function validateScheduleTime(value) {
     );
   }
   return value;
+}
+
+function validatePublishPortProfile(value) {
+  if (typeof value !== 'string') {
+    throw new UsageError('profile must be a string.');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!PUBLISHPORT_PROFILE_RE.test(trimmed)) {
+    throw new UsageError(
+      `Invalid PublishPort browser profile "${value}". Must start with a letter or digit and use 1-64 characters from letters, digits, ".", "_", or "-" with no spaces.`,
+    );
+  }
+  return trimmed;
 }
 
 function validateChoices(choices) {
@@ -145,6 +160,7 @@ export async function publishGrainToPublishPort({
   includeCover = true,
   includeSourceLink = false,
   extraInstructions,
+  profile,
   wait = false,
   intervalMs = 3000,
   timeoutMs = 300_000,
@@ -169,6 +185,12 @@ export async function publishGrainToPublishPort({
   };
   if (typeof extraInstructions === 'string' && extraInstructions.length > 0) {
     payload.extraInstructions = extraInstructions;
+  }
+  if (profile !== undefined) {
+    const normalizedProfile = validatePublishPortProfile(profile);
+    if (normalizedProfile !== undefined) {
+      payload.profile = normalizedProfile;
+    }
   }
 
   const startedAt = now();
@@ -271,6 +293,9 @@ function validateRawSaveRuleInput(raw) {
   } else if (cfg.choices !== undefined) {
     validateChoices(cfg.choices);
   }
+  if (cfg.profile !== undefined) {
+    validatePublishPortProfile(cfg.profile);
+  }
   return raw;
 }
 
@@ -290,6 +315,8 @@ export async function savePublishPortRule({
   includeCover,
   includeSourceLink,
   extraInstructions,
+  profile,
+  clearProfile = false,
   rawInput,
   query,
   mutation,
@@ -298,6 +325,14 @@ export async function savePublishPortRule({
     const validated = validateRawSaveRuleInput(rawInput);
     return mutation('publishport.rules.save', validated);
   }
+
+  if (clearProfile && profile !== undefined) {
+    throw new UsageError(
+      '--profile and --clear-profile are mutually exclusive.',
+    );
+  }
+  const normalizedProfile =
+    profile !== undefined ? validatePublishPortProfile(profile) : undefined;
 
   if (publishMode !== undefined && !PUBLISH_MODES.has(publishMode)) {
     throw new UsageError('--mode must be "immediate" or "scheduled".');
@@ -388,6 +423,15 @@ export async function savePublishPortRule({
       : existing?.config?.extraInstructions;
   if (typeof finalInstructions === 'string' && finalInstructions.length > 0) {
     config.extraInstructions = finalInstructions;
+  }
+
+  const finalProfile = clearProfile
+    ? undefined
+    : profile !== undefined
+      ? normalizedProfile
+      : existing?.config?.profile;
+  if (typeof finalProfile === 'string' && finalProfile.length > 0) {
+    config.profile = finalProfile;
   }
 
   if (startFrom && cadence) {

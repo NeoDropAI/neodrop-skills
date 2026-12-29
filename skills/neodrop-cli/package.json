@@ -1,6 +1,6 @@
 {
   "name": "neodrop-cli",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Neodrop (neodrop.ai / tipo.space) CLI — let your AI agent (Claude Code / Cursor / Codex) manage channels, PublishPort and native auto-publishing, connectors, posts export, and chat with OAuth 2.1 + multi-profile support. stdout is always valid JSON.",
   "type": "module",
   "bin": {

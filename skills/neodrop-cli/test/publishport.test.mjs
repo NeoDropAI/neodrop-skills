@@ -22,12 +22,21 @@ describe('PublishPort status, platforms, and logs', () => {
       calls.push({ type: 'query', proc, payload });
       return {
         configured: true,
+        profiles: [
+          {
+            id: 'b3',
+            label: 'Brand Account 1',
+            device: 'Mac-Studio',
+            online: true,
+            platformStatuses: { xiaohongshu: 'logged_in' },
+          },
+        ],
         connection: { status: 'ACTIVE', online: true },
       };
     };
     const mutation = async (proc, payload) => {
       calls.push({ type: 'mutation', proc, payload });
-      return { online: true, status: 'ACTIVE' };
+      return { online: true, status: 'ACTIVE', profiles: [] };
     };
 
     const cached = await getPublishPortStatus({
@@ -36,6 +45,7 @@ describe('PublishPort status, platforms, and logs', () => {
       mutation,
     });
     assert.equal(cached.configured, true);
+    assert.equal(cached.profiles[0].id, 'b3');
     assert.equal('refreshed' in cached, false);
 
     const refreshed = await getPublishPortStatus({
@@ -44,6 +54,7 @@ describe('PublishPort status, platforms, and logs', () => {
       mutation,
     });
     assert.equal(refreshed.refreshed, true);
+    assert.equal(refreshed.profiles[0].label, 'Brand Account 1');
     assert.deepEqual(calls, [
       { type: 'query', proc: 'publishport.status', payload: undefined },
       {
@@ -245,6 +256,104 @@ describe('PublishPort rules CRUD', () => {
         },
       },
     ]);
+  });
+
+  it('saves, preserves, updates, and clears config.profile on rules', async () => {
+    const calls = [];
+    const existingRule = {
+      id: 'rule_p',
+      platformId: 'xiaohongshu',
+      name: 'Visual Notes',
+      config: {
+        linkedChannelIds: ['ch_1'],
+        includeCover: true,
+        includeSourceLink: false,
+        publishMode: 'immediate',
+        profile: 'b3',
+      },
+    };
+    const query = async () => [existingRule];
+    const mutation = async (proc, payload) => {
+      calls.push({ proc, payload });
+      return { id: payload.id ?? 'rule_created', ...payload };
+    };
+
+    // Create with profile
+    await savePublishPortRule({
+      platformId: 'xiaohongshu',
+      linkedChannelIds: ['ch_1'],
+      startFrom: 'next',
+      cadence: 'each',
+      profile: ' b3 ',
+      query,
+      mutation,
+    });
+
+    // Edit without profile preserves existing.config.profile
+    await savePublishPortRule({
+      id: 'rule_p',
+      name: 'Renamed',
+      query,
+      mutation,
+    });
+
+    // Edit with new profile overwrites it
+    await savePublishPortRule({
+      id: 'rule_p',
+      profile: 'b4',
+      query,
+      mutation,
+    });
+
+    // Edit with clearProfile removes config.profile
+    await savePublishPortRule({
+      id: 'rule_p',
+      clearProfile: true,
+      query,
+      mutation,
+    });
+
+    // Edit with empty string profile removes config.profile
+    await savePublishPortRule({
+      id: 'rule_p',
+      profile: '',
+      query,
+      mutation,
+    });
+
+    assert.equal(calls[0].payload.config.profile, 'b3');
+    assert.equal(calls[1].payload.config.profile, 'b3');
+    assert.equal(calls[2].payload.config.profile, 'b4');
+    assert.equal('profile' in calls[3].payload.config, false);
+    assert.equal('profile' in calls[4].payload.config, false);
+
+    await assert.rejects(
+      () =>
+        savePublishPortRule({
+          id: 'rule_p',
+          profile: 'b3',
+          clearProfile: true,
+          query,
+          mutation,
+        }),
+      (err) =>
+        err instanceof UsageError && /mutually exclusive/i.test(err.message),
+    );
+
+    for (const badProfile of ['bad;profile', '.', '..', '-foo', '.hidden']) {
+      await assert.rejects(
+        () =>
+          savePublishPortRule({
+            id: 'rule_p',
+            profile: badProfile,
+            query,
+            mutation,
+          }),
+        (err) =>
+          err instanceof UsageError &&
+          /Invalid PublishPort browser profile/i.test(err.message),
+      );
+    }
   });
 
   it('lists, toggles, and deletes rules', async () => {
@@ -472,5 +581,46 @@ describe('publishGrainToPublishPort (direct single-post publish)', () => {
         err instanceof UsageError &&
         /--platform <platformId>/.test(err.message),
     );
+  });
+
+  it('forwards optional profile on publishGrainToPublishPort and rejects invalid names', async () => {
+    const calls = [];
+    const mutation = async (proc, payload) => {
+      calls.push({ proc, payload });
+      return { logId: 'plog_prof' };
+    };
+    await publishGrainToPublishPort({
+      postId: 'grain_10',
+      platformId: 'xiaohongshu',
+      profile: ' b3 ',
+      mutation,
+      query: async () => ({}),
+    });
+    await publishGrainToPublishPort({
+      postId: 'grain_11',
+      platformId: 'xiaohongshu',
+      profile: '',
+      mutation,
+      query: async () => ({}),
+    });
+
+    assert.equal(calls[0].payload.profile, 'b3');
+    assert.equal('profile' in calls[1].payload, false);
+
+    for (const badProfile of ['b3 && whoami', '.', '..', '-foo', '.hidden']) {
+      await assert.rejects(
+        () =>
+          publishGrainToPublishPort({
+            postId: 'grain_12',
+            platformId: 'xiaohongshu',
+            profile: badProfile,
+            mutation,
+            query: async () => ({}),
+          }),
+        (err) =>
+          err instanceof UsageError &&
+          /Invalid PublishPort browser profile/i.test(err.message),
+      );
+    }
   });
 });
